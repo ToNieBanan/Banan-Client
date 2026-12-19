@@ -24,7 +24,7 @@ APP_NAME = "Banan Client"
 GITHUB_REPO = "ToNieBanan/Banan-Client"
 REDIRECT_URI = "http://localhost:8765/callback"
 
-VERSIONS_MAIN = ["1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6"]
+VERSIONS_MAIN = ["1.21.11", "1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6"]
 VERSIONS_MORE = ["1.21.5", "1.21.4", "1.21.3", "1.21.1", "1.21", "1.20.6",
                  "1.20.4", "1.20.1", "1.19.4", "1.18.2", "1.16.5", "1.12.2", "1.8.9"]
 ALL_VERSIONS = VERSIONS_MAIN + VERSIONS_MORE
@@ -3103,7 +3103,7 @@ BEE_IMAGE_B64 = (
     "TCrmhkrDteLaqOYMceApaKbRZTfqzv8HZ2rU0b4hJAoAAAAASUVORK5CYII="
 )
 
-# Postac z grafiki (postac.png, bez prawej reki - macha osobno)
+# Postac z grafiki (postac.png) - bez dodatkowej machajacej reki
 CHAR_IMAGE_B64 = (
     "iVBORw0KGgoAAAANSUhEUgAAAWMAAAG4CAYAAACQO4YNAAEAAElEQVR4nHT9WZMkS5KlB37MIqKqtrh7eGx3T2RWZQOEx3md//8+"
     "RABRdw8ajeqqyqy7xeaLmamqLDwPLGoeNzHwJE+Pa6suIrwcPnxYXv8vUCtoAxGhVmNdoDUQIKWRWiutQQgBVTAzcs7kZjTg7jW8"
@@ -7461,7 +7461,7 @@ def data_dir():
 
 def default_settings():
     return {
-        "version": "1.21.10",
+        "version": VERSIONS_MAIN[0],
         "ram_gb": 4,
         "theme": "banan",
         "custom_bg": "",
@@ -7499,7 +7499,7 @@ def load_settings():
     except Exception:
         pass
     if s.get("version") not in ALL_VERSIONS:
-        s["version"] = "1.21.10"
+        s["version"] = VERSIONS_MAIN[0]
     if s.get("theme") not in THEMES:
         s["theme"] = "banan"
     try:
@@ -7786,175 +7786,257 @@ def banana_sprite_image():
     return _SPRITE_CACHE["banana"]
 
 
-def skin_url_from_profile(profile):
-    """Z odpowiedzi sessionservera Mojanga wyciaga URL skina (albo None)."""
+def _skin_texture_from_profile(profile):
+    """Zwraca slownik SKIN z profilu Mojanga albo pusty slownik."""
     import base64 as _b64
     import json as _json
     for prop in (profile or {}).get("properties", []):
         if prop.get("name") == "textures":
             try:
                 data = _json.loads(_b64.b64decode(prop["value"]))
-                return data["textures"]["SKIN"]["url"]
+                return data.get("textures", {}).get("SKIN", {}) or {}
             except Exception:
-                return None
-    return None
+                return {}
+    return {}
+
+
+def skin_url_from_profile(profile):
+    """Z odpowiedzi sessionservera Mojanga wyciaga URL skina (albo None)."""
+    return _skin_texture_from_profile(profile).get("url")
+
+
+def skin_model_from_profile(profile):
+    """Model skina z profilu: 'slim' (rece 3 px) albo 'classic' (4 px)."""
+    model = (_skin_texture_from_profile(profile).get("metadata") or {}).get("model")
+    return "slim" if str(model).lower() == "slim" else "classic"
 
 
 def fetch_skin_image(uuid_or_nick, is_nick=False):
     """Pobiera skin konta z oficjalnych serwerow Mojanga (cache na dysku).
 
-    Zwraca PIL Image 64x64 albo None. Sam podglad - nie daje dostepu do gry.
+    Zwraca PIL Image z info['model'] ('classic'/'slim') albo None.
+    Sam podglad - nie daje dostepu do gry. Model jest zapisywany obok
+    PNG, bo bez niego nie da sie wiernie narysowac waskich rak Alex.
     """
     import json as _json
     import urllib.request
+    from PIL import Image
     key = str(uuid_or_nick).replace("-", "").strip()
     if not key:
         return None
-    cache = os.path.join(data_dir(), "skiny", key.lower() + ".png")
-    from PIL import Image
-    if os.path.isfile(cache):
+    skin_dir = os.path.join(data_dir(), "skiny")
+
+    def load_cached(cache):
+        if not os.path.isfile(cache):
+            return None
         try:
-            return Image.open(cache).convert("RGBA")
+            img = Image.open(cache).convert("RGBA")
+        except Exception:
+            return None
+        model = "classic"
+        try:
+            with open(cache[:-4] + ".json", "r", encoding="utf-8") as f:
+                if _json.load(f).get("model") == "slim":
+                    model = "slim"
         except Exception:
             pass
+        img.info["model"] = model
+        return img
+
+    def has_model_cache(cache):
+        return os.path.isfile(cache[:-4] + ".json")
+
     def get_json(url):
         req = urllib.request.Request(url, headers={"User-Agent": "BananClient"})
         with urllib.request.urlopen(req, timeout=8) as r:
             return _json.loads(r.read().decode("utf-8"))
+
     uuid = key
-    if is_nick:
-        prof = get_json("https://api.mojang.com/users/profiles/minecraft/" + key)
-        uuid = prof["id"]
-        cache = os.path.join(data_dir(), "skiny", uuid.lower() + ".png")
-        if os.path.isfile(cache):
-            return Image.open(cache).convert("RGBA")
-    profile = get_json(
-        "https://sessionserver.mojang.com/session/minecraft/profile/" + uuid)
-    url = skin_url_from_profile(profile)
-    if not url:
-        return None
-    req = urllib.request.Request(url, headers={"User-Agent": "BananClient"})
-    with urllib.request.urlopen(req, timeout=8) as r:
-        raw = r.read()
-    os.makedirs(os.path.dirname(cache), exist_ok=True)
-    with open(cache, "wb") as f:
-        f.write(raw)
-    return Image.open(cache).convert("RGBA")
+    cache = os.path.join(skin_dir, key.lower() + ".png")
+    cached = load_cached(cache)
+    if cached is not None and has_model_cache(cache):
+        return cached
+    try:
+        if is_nick:
+            prof = get_json("https://api.mojang.com/users/profiles/minecraft/" + key)
+            uuid = prof["id"]
+            cache = os.path.join(skin_dir, uuid.lower() + ".png")
+            cached = load_cached(cache)
+            if cached is not None and has_model_cache(cache):
+                return cached
+        profile = get_json(
+            "https://sessionserver.mojang.com/session/minecraft/profile/" + uuid)
+        url = skin_url_from_profile(profile)
+        model = skin_model_from_profile(profile)
+        if not url:
+            return cached
+        os.makedirs(skin_dir, exist_ok=True)
+        # Stary cache bez metadanych: dopisz model, nie pobieraj PNG drugi raz.
+        if cached is not None:
+            with open(cache[:-4] + ".json", "w", encoding="utf-8") as f:
+                _json.dump({"model": model}, f)
+            cached.info["model"] = model
+            return cached
+        req = urllib.request.Request(url, headers={"User-Agent": "BananClient"})
+        with urllib.request.urlopen(req, timeout=8) as r:
+            raw = r.read()
+        with open(cache, "wb") as f:
+            f.write(raw)
+        with open(cache[:-4] + ".json", "w", encoding="utf-8") as f:
+            _json.dump({"model": model}, f)
+        img = Image.open(cache).convert("RGBA")
+        img.info["model"] = model
+        return img
+    except Exception:
+        return cached
 
 
-def render_skin_front(skin):
-    """Skin 64x64 -> (cialo bez prawej reki widza, reka do machania).
+def _skin_layout(skin, model=None):
+    """Sprawdza rozmiar skina i zwraca (skala_tekstury, modern, model).
 
-    Jednostki jak w grze: postac 16x32, skala 14 px, piksele ostre.
+    Oficjalny skin to 64x64 (nowy) albo 64x32 (stary). Dopuszczamy tez
+    calkowite wielokrotnosci (HD), zeby nie zgubic zadnego piksela.
     """
-    from PIL import Image
-    s = 14
-    body = Image.new("RGBA", (16 * s, 32 * s), (0, 0, 0, 0))
-    arm = Image.new("RGBA", (4 * s, 12 * s), (0, 0, 0, 0))
-    modern = skin.height >= 64
-    def part(box, dst, target=body):
-        piece = skin.crop(box).resize(
-            ((box[2] - box[0]) * s, (box[3] - box[1]) * s), Image.NEAREST)
-        target.alpha_composite(piece, (dst[0] * s, dst[1] * s))
-    part((8, 8, 16, 16), (4, 0))                    # glowa
-    part((40, 8, 48, 16), (4, 0))                   # nakladka glowy
-    part((20, 20, 28, 32), (4, 8))                  # tulow
-    part((44, 20, 48, 32), (0, 8))                  # reka prawa (widz: lewa)
-    part((4, 20, 8, 32), (4, 20))                   # noga prawa
-    if modern:
-        part((20, 36, 28, 48), (4, 8))              # kurtka
-        part((44, 36, 48, 48), (0, 8))              # rekaw
-        part((36, 52, 40, 64), (0, 0), arm)         # reka lewa (widz: prawa)
-        part((52, 52, 56, 64), (0, 0), arm)         # jej rekaw
-        part((20, 52, 24, 64), (8, 20))             # noga lewa
-        part((4, 52, 8, 64), (8, 20))               # nogawka
-        part((4, 36, 8, 48), (4, 20))
-    else:  # stary skin 64x32: lustro prawej strony
-        piece = skin.crop((44, 20, 48, 32)).transpose(Image.FLIP_LEFT_RIGHT)
-        arm.alpha_composite(piece.resize((4 * s, 12 * s), Image.NEAREST), (0, 0))
-        piece = skin.crop((4, 20, 8, 32)).transpose(Image.FLIP_LEFT_RIGHT)
-        body.alpha_composite(piece.resize((4 * s, 12 * s), Image.NEAREST),
-                             (8 * s, 20 * s))
-    return body, arm
+    if skin.width < 64 or skin.width % 64:
+        raise ValueError("skin musi miec szerokosc 64 px albo jej wielokrotnosc")
+    scale = skin.width // 64
+    if skin.height == 64 * scale:
+        modern = True
+    elif skin.height == 32 * scale:
+        modern = False
+    else:
+        raise ValueError("skin musi miec wysokosc 64 albo 32 px (x skala)")
+    if model is None:
+        model = (getattr(skin, "info", {}) or {}).get("model", "classic")
+    return scale, modern, "slim" if str(model).lower() == "slim" else "classic"
 
 
-def render_skin_model(skin, yaw_deg):
-    """Skin 64x64 -> postac obrócona o yaw_deg (0=przod, 180=tyl), 224x448.
+def render_skin_model(skin, yaw_deg, model=None, scale=13):
+    """Skin -> wierny podglad postaci obróconej o yaw_deg (0=przod).
 
-    Lekki rzut ortograficzny: przy obrocie wokol osi pionowej sciany
-    pudelka zostaja prostokatami, wiec kazda widoczna sciane tylko
-    skalujemy w poziomie (NEAREST). Klatki co 15 stopni ida do cache,
-    przeciagnienie mysza tylko podmienia gotowy obrazek - bez lagow.
+    Pixel do pixela jak w grze:
+    - kazdy piksel tekstury trafia na model bez wygladzania i bez
+      przyciemniania scian (kolory sa dokladnie z pliku skina),
+    - obie rece wisza przy ciele (zadnej machajacej reki),
+    - druga warstwa (kapelusz/kurtka/rekawy/nogawki) jest osobnym,
+      lekko powiekszonym pudelkiem jak w Minecraft, z przezroczystoscia,
+    - model slim ma rece szerokie na 3 px, classic na 4 px,
+    - stary skin 64x32 dostaje lewe konczyny jako lustro prawych.
+
+    Rzut jest ortograficzny wokol osi pionowej. Przy obrocie posrednim
+    sciana jest probkowana metoda najblizszego sasiada, wiec nadal
+    widac tylko prawdziwe piksele skina, bez rozmycia. Klatki co
+    15 stopni ida do cache w GUI, przeciaganie podmienia obrazek.
     """
     import math
-    from PIL import Image, ImageEnhance
-    s = 14
+    from PIL import Image
+    skin = skin.convert("RGBA")
+    tex_scale, modern, model = _skin_layout(skin, model)
+    scale = max(1, int(scale))
     yaw = math.radians(yaw_deg % 360)
     cos_y, sin_y = math.cos(yaw), math.sin(yaw)
-    modern = skin.height >= 64
-    # (u, v, szer, wys, gleb, nakladka (u,v) albo None, srodek_x, gora_y)
-    parts = [
-        (0, 0, 8, 8, 8, (32, 0), 0, 0),                    # glowa + kapelusz
-        (16, 16, 8, 12, 4, (16, 32) if modern else None, 0, 8),   # tulow
-        (40, 16, 4, 12, 4, (40, 32) if modern else None, -6, 8),  # reka prawa
-        (4, 16, 4, 12, 4, (4, 32) if modern else None, -2, 20),   # noga prawa
+    arm_w = 3 if model == "slim" else 4
+
+    # Czesci modelu w jednostkach gry (1 jednostka = 1 piksel skina).
+    # (u, v, szer, wys, gleb, srodek_x, gora_y, powiekszenie warstwy,
+    #  czy warstwa wierzchnia, czy lustro starego skina)
+    # Uklady UV wg formatu Mojanga (poczatki pudelka, nie sciany przod):
+    # prawa noga (0,16), lewa noga (16,48), kurtka (16,32).
+    boxes = [
+        # warstwa podstawowa (alfa ignorowana jak w grze)
+        (0, 0, 8, 8, 8, 0, 0, 0.0, False, False),          # glowa
+        (16, 16, 8, 12, 4, 0, 8, 0.0, False, False),       # tulow
+        (40, 16, arm_w, 12, 4, -(4 + arm_w / 2), 8, 0.0, False, False),
+        (0, 16, 4, 12, 4, -2, 20, 0.0, False, False),      # noga prawa
     ]
     if modern:
-        parts += [
-            (32, 48, 4, 12, 4, (48, 48), 6, 8),            # reka lewa
-            (20, 48, 4, 12, 4, (4, 48), 2, 20),           # noga lewa
+        boxes += [
+            (32, 48, arm_w, 12, 4, 4 + arm_w / 2, 8, 0.0, False, False),
+            (16, 48, 4, 12, 4, 2, 20, 0.0, False, False),  # noga lewa
+            # druga warstwa: osobne pudelka powiekszone jak w grze
+            (32, 0, 8, 8, 8, 0, 0, 0.5, True, False),       # kapelusz
+            (16, 32, 8, 12, 4, 0, 8, 0.25, True, False),    # kurtka
+            (40, 32, arm_w, 12, 4, -(4 + arm_w / 2), 8, 0.25, True, False),
+            (48, 48, arm_w, 12, 4, 4 + arm_w / 2, 8, 0.25, True, False),
+            (0, 32, 4, 12, 4, -2, 20, 0.25, True, False),   # nogawka prawa
+            (0, 48, 4, 12, 4, 2, 20, 0.25, True, False),    # nogawka lewa
         ]
-    else:  # stary skin: lewe konczyny to lustro prawych (jak w grze)
-        parts += [
-            (40, 16, 4, 12, 4, None, 6, 8),
-            (4, 16, 4, 12, 4, None, 2, 20),
+    else:
+        boxes += [
+            # lewe konczyny starego skina: lustro prawych (jak w grze)
+            (40, 16, arm_w, 12, 4, 4 + arm_w / 2, 8, 0.0, False, True),
+            (0, 16, 4, 12, 4, 2, 20, 0.0, False, True),
+            (32, 0, 8, 8, 8, 0, 0, 0.5, True, False),       # kapelusz
         ]
-    img = Image.new("RGBA", (16 * s, 32 * s), (0, 0, 0, 0))
 
-    def face_tex(u, v, w, h, d, overlay, side):
-        # prostokaty scian w teksturze skina (uklad Mojanga)
+    # Margines 1 jednostki: powiekszona warstwa glowy/nog nie jest ucinana.
+    img = Image.new("RGBA", (18 * scale, 34 * scale), (0, 0, 0, 0))
+    origin_x = 9 * scale
+    origin_y = 1 * scale
+
+    def face_tex(u, v, w, h, d, side, overlay, mirror):
+        # Prostokaty scian w teksturze (uklad Mojanga). Przy lustrze
+        # starego skina boki zamieniaja sie miejscami i odwracaja.
+        source_side = side
+        if mirror and side in ("left", "right"):
+            source_side = "right" if side == "left" else "left"
         rects = {
             "right": (u, v + d, u + d, v + d + h),
             "front": (u + d, v + d, u + d + w, v + d + h),
             "left": (u + d + w, v + d, u + d + w + d, v + d + h),
             "back": (u + d + w + d, v + d, u + d + w + d + w, v + d + h),
         }
-        box = rects[side]
-        tex = skin.crop(box).convert("RGBA")
-        if overlay:
-            ou, ov = overlay
-            obox = (box[0] - u + ou, box[1] - v + ov,
-                    box[2] - u + ou, box[3] - v + ov)
-            tex.alpha_composite(skin.crop(obox).convert("RGBA"))
+        box = tuple(coord * tex_scale for coord in rects[source_side])
+        tex = skin.crop(box)
+        if mirror:
+            tex = tex.transpose(Image.FLIP_LEFT_RIGHT)
+        if not overlay:
+            # Gra ignoruje alfe warstwy podstawowej: piksel jest
+            # nieprzezroczysty, kolor RGB zostaje dokladnie z pliku.
+            tex.putalpha(255)
         return tex
 
-    # dalsze czesci rysujemy pierwsze (glebokosc srodka czesci)
-    for u, v, w, h, d, overlay, cx, top in sorted(
-            parts, key=lambda p: -p[6] * sin_y):
-        # sciany: (nazwa, normalna_x, normalna_z, krawedzie (x,z),(x,z), jasnosc)
+    def depth(box):
+        # Glebokosc srodka czesci wzgledem widza; warstwa wierzchnia
+        # zawsze po swojej podstawie, a dalsze czesci przed blizszymi.
+        _u, _v, _w, _h, _d, cx, _top, _grow, overlay, _mirror = box
+        return (-cx * sin_y, 1 if overlay else 0)
+
+    for u, v, w, h, d, cx, top, grow, overlay, mirror in sorted(boxes, key=depth):
+        gw, gh, gd = w + 2 * grow, h + 2 * grow, d + 2 * grow
+        # Sciany: (nazwa, normalna_x, normalna_z, krawedz1, krawedz2).
+        # Kolejnosc krawedzi odpowiada lewej->prawej stronie tekstury.
         faces = [
-            ("front", 0, 1, (cx - w / 2, d / 2), (cx + w / 2, d / 2), 1.0),
-            ("back", 0, -1, (cx + w / 2, -d / 2), (cx - w / 2, -d / 2), 0.92),
-            ("right", -1, 0, (cx - w / 2, -d / 2), (cx - w / 2, d / 2), 0.80),
-            ("left", 1, 0, (cx + w / 2, d / 2), (cx + w / 2, -d / 2), 0.80),
+            ("front", 0, 1, (cx - gw / 2, gd / 2), (cx + gw / 2, gd / 2)),
+            ("back", 0, -1, (cx + gw / 2, -gd / 2), (cx - gw / 2, -gd / 2)),
+            ("right", -1, 0, (cx - gw / 2, -gd / 2), (cx - gw / 2, gd / 2)),
+            ("left", 1, 0, (cx + gw / 2, gd / 2), (cx + gw / 2, -gd / 2)),
         ]
-        for side, nx, nz, e1, e2, bright in faces:
+        for side, nx, nz, e1, e2 in faces:
             if -nx * sin_y + nz * cos_y <= 0.001:
                 continue  # sciana odwrocona od widza
             sx1 = e1[0] * cos_y + e1[1] * sin_y
             sx2 = e2[0] * cos_y + e2[1] * sin_y
-            width_px = int(round(abs(sx2 - sx1) * s))
-            if width_px < 1:
+            x1 = origin_x + min(sx1, sx2) * scale
+            x2 = origin_x + max(sx1, sx2) * scale
+            # Granice na calych pikselach ekranu; probkowanie NEAREST
+            # nie miesza kolorow sasiednich pikseli skina.
+            px1, px2 = int(round(x1)), int(round(x2))
+            py1 = int(round(origin_y + (top - grow) * scale))
+            py2 = int(round(origin_y + (top - grow + gh) * scale))
+            if px2 <= px1 or py2 <= py1:
                 continue
-            tex = face_tex(u, v, w, h, d, overlay, side)
+            tex = face_tex(u, v, w, h, d, side, overlay, mirror)
             if sx2 < sx1:
                 tex = tex.transpose(Image.FLIP_LEFT_RIGHT)
-            piece = tex.resize((width_px, h * s), Image.NEAREST)
-            if bright < 1.0:
-                piece = ImageEnhance.Brightness(piece).enhance(bright)
-            img.alpha_composite(piece, (int(round((8 + min(sx1, sx2)) * s)),
-                                        top * s))
+            piece = tex.resize((px2 - px1, py2 - py1), Image.NEAREST)
+            img.alpha_composite(piece, (px1, py1))
     return img
+
+
+def render_skin_front(skin, model=None, scale=13):
+    """Przod skina pixel do pixela, obie rece przy ciele (bez machania)."""
+    return render_skin_model(skin, 0, model=model, scale=scale)
 
 
 _BEE_IMAGE_CACHE = None
@@ -8354,7 +8436,11 @@ class BananClientApp:
 
     def _frames_for(self, w):
         """Wszystkie klatki sprite'ow w cache (jeden rozmiar okna naraz)."""
-        key = (int(w), self._account_skin_key if self._account_skin else "")
+        skin_model = ""
+        if self._account_skin is not None:
+            skin_model = (self._account_skin.info or {}).get("model", "classic")
+        key = (int(w), self._account_skin_key if self._account_skin else "",
+               skin_model)
         if key in self._sprite_frames:
             return self._sprite_frames[key]
         from PIL import Image, ImageDraw, ImageTk
@@ -8384,34 +8470,30 @@ class BananClientApp:
             F[name] = {a: ImageTk.PhotoImage(
                 img.rotate(a, resample=Image.BICUBIC, expand=True))
                 for a in (-8, -4, 0, 4, 8)}
-        # postac: skin konta po zalogowaniu, inaczej postac z grafiki
+        # Postac: skin konta/nicku pixel do pixela, inaczej grafika.
+        # Zadnej osobnej machajacej reki - obie rece sa czescia modelu
+        # i wisza przy ciele tak jak w grze.
         if self._account_skin is not None:
-            body, arm = render_skin_front(self._account_skin)
-            bh = int(435 * s)
-            body = body.resize((int(body.width * bh / body.height), bh),
-                               Image.NEAREST)
-            arm = arm.resize((int(arm.width * bh / 448), int(arm.height * bh / 448)),
-                             Image.NEAREST)
-            F["char"] = ImageTk.PhotoImage(body)
-            # klatki obrotu 360 co 15 stopni: przod z machajaca reka,
-            # reszta pelny model skina (boki i tyl), wszystko w cache
-            F["char_frames"] = {0: F["char"]}
-            for yaw in range(15, 360, 15):
-                model = render_skin_model(self._account_skin, yaw)
-                model = model.resize((body.width, bh), Image.NEAREST)
-                F["char_frames"][yaw] = ImageTk.PhotoImage(model)
+            # Calkowita skala piksela skina (13 px na 1366 px szerokosci).
+            # Nie przeskalowujemy gotowej klatki, bo to psuloby rowne
+            # kwadraty pikseli; kazdy obrot renderujemy od razu w tej skali.
+            skin_scale = max(1, int(round(13 * s)))
+            F["char_frames"] = {
+                yaw: ImageTk.PhotoImage(render_skin_model(
+                    self._account_skin, yaw, scale=skin_scale))
+                for yaw in range(0, 360, 15)
+            }
+            F["char"] = F["char_frames"][0]
             F["char_pos"] = (0.130, None)  # x ulamek, y liczony od dolu
-            F["char_bottom"] = 0.729
-            F["shoulder_dx"] = int(81 * s)
-            F["shoulder_dy"] = int(109 * s)
-            arm_pivot = (arm.width // 2, int(8 * s))
+            F["char_bottom"] = 0.742
+            F["char_height"] = 34 * skin_scale
         else:
             char = character_sprite_image()
             body = char.resize((int(char.width * s), int(char.height * s)),
                                Image.LANCZOS)
             F["char"] = ImageTk.PhotoImage(body)
-            # postac z grafiki to obrazek 2D: obrot udajemy scisnieciem
-            # w poziomie + odbiciem lustrzanym na tyl (klatki w cache)
+            # Postac z grafiki to obrazek 2D: obrot udajemy scisnieciem
+            # w poziomie + odbiciem lustrzanym na tyl (klatki w cache).
             import math as _math
             F["char_frames"] = {0: F["char"]}
             for yaw in range(15, 360, 15):
@@ -8424,51 +8506,26 @@ class BananClientApp:
                 F["char_frames"][yaw] = ImageTk.PhotoImage(frame)
             F["char_pos"] = (0.130, 0.443)
             F["char_bottom"] = None
-            F["shoulder_dx"] = int(112 * s)   # bark wzgledem srodka postaci
-            F["shoulder_dy"] = int(-18 * s)
-            arm = Image.new("RGBA", (int(70 * s), int(140 * s)), (0, 0, 0, 0))
-            d = ImageDraw.Draw(arm)
-            u = s
-            d.polygon([(14*u,0),(56*u,0),(60*u,86*u),(10*u,86*u)],
-                      fill=(18,18,22,255), outline=(0,0,0,255))
-            d.rectangle([10*u,78*u,60*u,96*u], fill=(255,210,31,255))
-            d.rectangle([16*u,96*u,54*u,132*u], fill=(242,196,155,255),
-                        outline=(120,80,50,255))
-            d.rectangle([14*u,0,26*u,86*u], fill=(45,45,55,255))
-            arm_pivot = (int(35 * s), int(6 * s))
-        # klatki machajacej reki (obrot wokol barku, cache)
-        F["arm"] = {}
-        size = int(340 * s)
-        for angle in range(90, 166, 15):
-            frame = Image.new("RGBA", (size, size), (0, 0, 0, 0))
-            frame.alpha_composite(arm, (size // 2 - arm_pivot[0],
-                                        size // 2 - arm_pivot[1]))
-            F["arm"][angle] = ImageTk.PhotoImage(
-                frame.rotate(angle, resample=Image.BICUBIC))
+            F["char_height"] = body.height
         self._sprite_frames = {key: F}
         return F
 
     def _char_geometry(self, w, h, F):
-        import math
-        bob = math.sin(self.anim_t / 6.0) * 3 if self.settings.get("animated_bg") else 0
-        sway = math.sin(self.anim_t / 9.0) * 2 if self.settings.get("animated_bg") else 0
-        cx = w * F["char_pos"][0] + sway
+        # Postac stoi nieruchomo (bez kolysania i machania); obraca ja
+        # tylko przeciaganie mysza o 360 stopni.
+        cx = round(w * F["char_pos"][0])
         if F["char_bottom"] is not None:
-            cy = h * F["char_bottom"] - 217 * max(0.55, w / 1366.0) + bob
+            cy = round(h * F["char_bottom"] - F["char_height"] / 2)
         else:
-            cy = h * F["char_pos"][1] + bob
-        return cx, cy, cx + F["shoulder_dx"], cy + F["shoulder_dy"]
+            cy = round(h * F["char_pos"][1])
+        return cx, cy
 
     def _char_yaw_snapped(self):
         """Obrot postaci przyciety do klatek co 15 stopni (0-345)."""
         return int(round((self.char_yaw % 360) / 15.0)) * 15 % 360
 
     def _apply_char_yaw(self):
-        """Podmienia klatke postaci na aktualny obrot (bez draw - bez lagow).
-
-        Machajaca reka tylko z przodu (yaw 0); z boku/tylu model skina
-        ma obie rece, wiec nakladke chowamy.
-        """
+        """Podmienia klatke postaci na aktualny obrot (bez draw - bez lagow)."""
         items = getattr(self, "_anim_items", {}) or {}
         F = items.get("frames")
         if not F or "char" not in items:
@@ -8478,9 +8535,6 @@ class BananClientApp:
             items["char_yaw"] = yaw
             self.canvas.itemconfigure(
                 items["char"], image=F["char_frames"][yaw])
-        if "arm" in items:
-            self.canvas.itemconfigure(
-                items["arm"], state="normal" if yaw == 0 else "hidden")
 
     def _char_hit(self, x, y):
         """Czy punkt jest na postaci po lewej (do przeciagania obrotu)."""
@@ -8493,15 +8547,8 @@ class BananClientApp:
         cx = w * 0.130
         return (abs(x - cx) <= w * 0.088 and h * 0.16 <= y <= h * 0.75)
 
-    def _arm_angle(self):
-        import math
-        if not self.settings.get("animated_bg"):
-            return 120
-        a = 127 + math.sin(self.anim_t / 2.6) * 26  # machanie
-        return min(165, max(90, int(round(a / 15.0)) * 15))
-
     def _create_bg_anim_layer(self, w, h):
-        """Chmury, postac z machajaca reka i kiwajacy sie banan (pod UI)."""
+        """Chmury, nieruchoma postac i kiwajacy sie banan (pod UI)."""
         c = self.canvas
         items = getattr(self, "_anim_items", {}) or {}
         items = {"clouds": []}
@@ -8517,13 +8564,10 @@ class BananClientApp:
         bg = self.settings.get("custom_bg", "")
         if bg and os.path.isfile(bg):
             return  # wlasne tlo: bez postaci/banana z grafiki
-        cx, cy, sx, sy = self._char_geometry(w, h, F)
+        cx, cy = self._char_geometry(w, h, F)
         yaw = self._char_yaw_snapped()
         items["char_yaw"] = yaw
         items["char"] = c.create_image(cx, cy, image=F["char_frames"][yaw])
-        items["arm"] = c.create_image(
-            sx, sy, image=F["arm"][self._arm_angle()],
-            state="normal" if yaw == 0 else "hidden")
         # podpowiedz: postac mozna obracac przeciaganiem mysza (360 stopni)
         c.create_text(cx + 26, h * 0.762 + 1, text="⟲ przeciągnij, aby obrócić",
                       fill="#000000", font=self.font(max(10, h * 0.017), bold=False))
@@ -8603,13 +8647,9 @@ class BananClientApp:
                 if F:
                     import math
                     if "char" in items:
-                        cx, cy, sx, sy = self._char_geometry(w, h, F)
-                        c.coords(items["char"], cx, cy)
-                        c.coords(items["arm"], sx, sy)
+                        # Sama podmiana klatki obrotu; postac nie macha
+                        # reka ani sie nie kolysze.
                         self._apply_char_yaw()
-                        if self._char_yaw_snapped() == 0:
-                            c.itemconfigure(items["arm"],
-                                            image=F["arm"][self._arm_angle()])
                     tilt = int(round(math.sin(self.anim_t / 6.0) * 2)) * 4
                     if "banana" in items:
                         c.coords(items["banana"], w * 0.933,
@@ -8637,15 +8677,24 @@ class BananClientApp:
         if self._account_skin is not None:
             try:
                 from PIL import Image, ImageTk
-                akey = (int(asz), self._account_skin_key)
+                # Glowka pixel do pixela: rozmiar to wielokrotnosc 8,
+                # zeby kazdy piksel skina byl takim samym kwadratem.
+                avatar_px = max(8, int(asz) // 8 * 8)
+                akey = (avatar_px, self._account_skin_key)
                 if getattr(self, "_avatar_key", None) != akey:
-                    head = self._account_skin.crop((8, 8, 16, 16)).convert("RGBA")
-                    hat = self._account_skin.crop((40, 8, 48, 16)).convert("RGBA")
+                    ts = max(1, self._account_skin.width // 64)
+                    head = self._account_skin.crop(
+                        (8 * ts, 8 * ts, 16 * ts, 16 * ts)).convert("RGBA")
+                    head.putalpha(255)  # warstwa podstawowa jak w grze
+                    hat = self._account_skin.crop(
+                        (40 * ts, 8 * ts, 48 * ts, 16 * ts)).convert("RGBA")
                     head.alpha_composite(hat)
                     self._avatar_photo = ImageTk.PhotoImage(
-                        head.resize((int(asz), int(asz)), Image.NEAREST))
+                        head.resize((avatar_px, avatar_px), Image.NEAREST))
                     self._avatar_key = akey
-                c.create_image(ax, ay, image=self._avatar_photo, anchor="nw")
+                c.create_image(ax + (asz - avatar_px) / 2,
+                               ay + (asz - avatar_px) / 2,
+                               image=self._avatar_photo, anchor="nw")
             except Exception:
                 self._account_skin = None
         if self._account_skin is None:
@@ -9461,8 +9510,9 @@ class BananClientApp:
 def self_test():
     # ASCII-only output: konsola Windows w CI (cp1252) wywala polskie znaki.
     s = default_settings()
-    assert s["version"] == "1.21.10" and VERSIONS_MAIN[0] == "1.21.10"
-    assert VERSIONS_MAIN == ["1.21.10", "1.21.9", "1.21.8", "1.21.7", "1.21.6"]
+    assert s["version"] == "1.21.11" and VERSIONS_MAIN[0] == "1.21.11"
+    assert VERSIONS_MAIN == ["1.21.11", "1.21.10", "1.21.9", "1.21.8",
+                             "1.21.7", "1.21.6"]
     assert set(THEMES) >= {"banan"} and THEMES["banan"]["accent"] == "#FFD21F"
     assert len(SKINS) == 8 and len(MODS) == 5
     args = jvm_arguments(4, True)
@@ -9510,40 +9560,77 @@ def self_test():
     assert character_sprite_image().width >= 300
     assert banana_sprite_image().width >= 100
     assert default_settings()["preview_nick"] == ""
-    # syntetyczny skin -> postac z osobna reka do machania
-    from PIL import Image as _Im
-    fake = _Im.new("RGBA", (64, 64), (200, 160, 120, 255))
-    body, arm = render_skin_front(fake)
-    assert body.size == (224, 448) and arm.size == (56, 168)
-    # obrot postaci 360: przod/tyl/bok rozne sciany, 360 wraca do przodu
-    from PIL import ImageDraw as _Dr
+    # Skin pixel do pixela: obie rece przy ciele, bez machajacej reki,
+    # bez przyciemniania scian i z wlasciwymi prostokatami UV Mojanga.
+    from PIL import Image as _Im, ImageDraw as _Dr
     skin2 = _Im.new("RGBA", (64, 64), (0, 0, 0, 0))
     d2 = _Dr.Draw(skin2)
-    d2.rectangle([8, 8, 15, 15], fill=(255, 0, 0, 255))     # twarz
-    d2.rectangle([24, 8, 31, 15], fill=(0, 0, 255, 255))    # tyl glowy
-    d2.rectangle([0, 8, 7, 15], fill=(0, 200, 0, 255))      # bok glowy
-    d2.rectangle([16, 8, 23, 15], fill=(255, 200, 0, 255))  # drugi bok
-    d2.rectangle([20, 20, 27, 31], fill=(255, 0, 0, 255))   # tulow przod
-    d2.rectangle([32, 20, 39, 31], fill=(0, 0, 255, 255))   # tulow tyl
-    d2.rectangle([44, 20, 47, 31], fill=(255, 0, 0, 255))   # reka prawa przod
-    d2.rectangle([36, 52, 39, 63], fill=(255, 0, 0, 255))   # reka lewa przod
-    front = render_skin_model(skin2, 0)
+    # przod: kazda czesc inny kolor (w tym lewa noga i kurtka - ich UV
+    # latwo pomylic: lewa noga przod to (20,52), kurtka przod (20,36))
+    d2.rectangle([8, 8, 15, 15], fill=(255, 0, 0, 255))       # twarz
+    d2.rectangle([20, 20, 27, 31], fill=(0, 180, 0, 255))     # tulow
+    d2.rectangle([44, 20, 47, 31], fill=(255, 200, 0, 255))   # reka prawa
+    d2.rectangle([36, 52, 39, 63], fill=(0, 200, 255, 255))   # reka lewa
+    d2.rectangle([4, 20, 7, 31], fill=(120, 60, 200, 255))    # noga prawa
+    d2.rectangle([20, 52, 23, 63], fill=(255, 120, 0, 255))   # noga lewa
+    front = render_skin_front(skin2)
+    assert front.size == (234, 442)  # 18x34 jednostki, skala 13 px
+    assert front.getpixel((117, 65))[:3] == (255, 0, 0)
+    assert front.getpixel((117, 195))[:3] == (0, 180, 0)
+    assert front.getpixel((39, 195))[:3] == (255, 200, 0)   # reka przy ciele
+    assert front.getpixel((195, 195))[:3] == (0, 200, 255)  # druga reka tez
+    assert front.getpixel((91, 351))[:3] == (120, 60, 200)
+    assert front.getpixel((143, 351))[:3] == (255, 120, 0)
+    # kurtka (druga warstwa) przykrywa tulow, przezroczysta pokazuje spod
+    d2.rectangle([20, 36, 23, 47], fill=(20, 20, 20, 255))
+    assert render_skin_front(skin2).getpixel((100, 195))[:3] == (20, 20, 20)
+    assert render_skin_front(skin2).getpixel((140, 195))[:3] == (0, 180, 0)
+    # alfa warstwy podstawowej ignorowana jak w grze, kolor bez zmian
+    skin2.putpixel((25, 26), (255, 0, 255, 0))
+    px = render_skin_front(skin2).getpixel((140, 195))
+    assert px == (255, 0, 255, 255)
+    # tyl: dokladne kolory z pliku, zadnego cieniowania/przyciemniania
+    d2.rectangle([24, 8, 31, 15], fill=(0, 0, 255, 255))      # tyl glowy
+    d2.rectangle([32, 20, 39, 31], fill=(10, 100, 200, 255))  # tyl tulowia
     back = render_skin_model(skin2, 180)
+    assert back.getpixel((117, 65))[:3] == (0, 0, 255)
+    assert back.getpixel((117, 195))[:3] == (10, 100, 200)
+    assert render_skin_model(skin2, 360).tobytes() == \
+        render_skin_model(skin2, 0).tobytes()
+    # bok 90 stopni: widac prawa strone postaci (reka zaslania tulow)
+    d2.rectangle([0, 8, 7, 15], fill=(0, 220, 120, 255))      # bok glowy
+    d2.rectangle([40, 20, 43, 31], fill=(240, 240, 240, 255))  # bok reki
     side = render_skin_model(skin2, 90)
-    assert front.size == (224, 448)
-    assert front.getpixel((112, 56))[:3] == (255, 0, 0)
-    bp = back.getpixel((112, 56))  # tyl lekko przyciemniony cieniowaniem
-    assert bp[2] > 200 and bp[0] < 60 and bp[1] < 60
-    assert render_skin_model(skin2, 360).tobytes() == front.tobytes()
-    # bok jest wezszy od przodu (postac stoi bokiem)
+    assert side.getpixel((117, 65))[:3] == (0, 220, 120)
+    assert side.getpixel((117, 195))[:3] == (240, 240, 240)
     assert side.getbbox()[2] - side.getbbox()[0] < \
         front.getbbox()[2] - front.getbbox()[0]
+    # model slim: rece 3 px, postac wezsza niz classic 4 px
+    slim = render_skin_model(skin2, 0, model="slim")
+    assert slim.getbbox()[2] - slim.getbbox()[0] < \
+        front.getbbox()[2] - front.getbbox()[0]
+    assert slim.getpixel((45, 195))[:3] == (255, 200, 0)
+    # stary skin 64x32: lewa reka to lustro prawej
+    old = _Im.new("RGBA", (64, 32), (0, 0, 0, 0))
+    do = _Dr.Draw(old)
+    do.rectangle([44, 20, 45, 31], fill=(255, 0, 0, 255))
+    do.rectangle([46, 20, 47, 31], fill=(0, 0, 255, 255))
+    old_front = render_skin_front(old)
+    assert old_front.getpixel((180, 195))[:3] == (0, 0, 255)
+    assert old_front.getpixel((210, 195))[:3] == (255, 0, 0)
+    # skin HD 128x128: te same proporcje, piksele bez rozmycia
+    hd = skin2.resize((128, 128), _Im.NEAREST)
+    assert render_skin_front(hd).size == front.size
+    assert render_skin_front(hd).getpixel((117, 65))[:3] == (255, 0, 0)
     import base64 as _b64, json as _json
     prof = {"properties": [{"name": "textures", "value": _b64.b64encode(
-        _json.dumps({"textures": {"SKIN": {"url": "http://x/skin.png"}}}
+        _json.dumps({"textures": {"SKIN": {"url": "http://x/skin.png",
+                    "metadata": {"model": "slim"}}}}
                     ).encode()).decode()}]}
     assert skin_url_from_profile(prof) == "http://x/skin.png"
+    assert skin_model_from_profile(prof) == "slim"
     assert skin_url_from_profile({}) is None
+    assert skin_model_from_profile({}) == "classic"
     # options.txt
     import tempfile as tf
     d = tf.mkdtemp()

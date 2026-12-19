@@ -14,13 +14,16 @@ i uruchom — nic nie trzeba instalować.
 ## Co potrafi
 
 - ▶ **Graj** — pobiera i uruchamia wybraną wersję Minecrafta
-- 📶 **Wybór wersji** — 1.21.10, 1.21.9, 1.21.8, 1.21.7, 1.21.6 i starsze;
+- 📶 **Wybór wersji** — 1.21.11 (najnowsza), 1.21.10, 1.21.9, 1.21.8,
+  1.21.7, 1.21.6 i starsze;
   klient pamięta ostatnio wybraną wersję
 - 👤 **Dodaj konto** — logowanie kontem Microsoft (legalnie, tylko konto
   z kupionym Minecraftem Java), można mieć kilka kont
 - 👁 **Podgląd skina po nicku** — tylko podgląd postaci; gra nadal
   wymaga konta Microsoft z kupionym Minecraftem. Postać po lewej ma
-  skin konta, macha ręką i można ją obrócić o 360° przeciąganiem myszą
+  prawdziwy skin konta pixel do pixela (obie ręce przy ciele, bez
+  machającej ręki, model classic/slim i druga warstwa jak w grze)
+  i można ją obrócić o 360° przeciąganiem myszą
   (w lewym górnym rogu nick i główka skina)
 - 👕 **Skórki** — galeria 8 skórek; po zalogowaniu skórka ustawia się też
   na koncie Minecraft
