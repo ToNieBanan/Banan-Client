@@ -1,8 +1,10 @@
 # 🍌 Banan Client
 
-Czarno-żółty launcher Minecrafta z własnym stylem: zachód słońca nad wioską,
-logo z koroną i bananem, postać w czarno-żółtym stroju i złote animacje
-po najechaniu na przyciski.
+Czarno-żółty launcher Minecrafta z własnym stylem: animowane tło z grafiki
+Mateusza (zachód słońca nad wioską, postać w czarno-żółtym stroju, pszczoła
+i banan), logo z koroną i bananem, latająca pszczoła, złote iskry
+i animacje po najechaniu
+na przyciski.
 
 ## Pobieranie
 
@@ -16,6 +18,8 @@ i uruchom — nic nie trzeba instalować.
   klient pamięta ostatnio wybraną wersję
 - 👤 **Dodaj konto** — logowanie kontem Microsoft (legalnie, tylko konto
   z kupionym Minecraftem Java), można mieć kilka kont
+- 👁 **Podgląd skina po nicku** — tylko podgląd postaci; gra nadal
+  wymaga konta Microsoft z kupionym Minecraftem
 - 👕 **Skórki** — galeria 8 skórek; po zalogowaniu skórka ustawia się też
   na koncie Minecraft
 - 🧩 **Mody i dodatki** — Fabric Loader, optymalizacja FPS, Custom HUD,
