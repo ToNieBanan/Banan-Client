@@ -19,7 +19,9 @@ i uruchom — nic nie trzeba instalować.
 - 👤 **Dodaj konto** — logowanie kontem Microsoft (legalnie, tylko konto
   z kupionym Minecraftem Java), można mieć kilka kont
 - 👁 **Podgląd skina po nicku** — tylko podgląd postaci; gra nadal
-  wymaga konta Microsoft z kupionym Minecraftem
+  wymaga konta Microsoft z kupionym Minecraftem. Postać po lewej ma
+  skin konta, macha ręką i można ją obrócić o 360° przeciąganiem myszą
+  (w lewym górnym rogu nick i główka skina)
 - 👕 **Skórki** — galeria 8 skórek; po zalogowaniu skórka ustawia się też
   na koncie Minecraft
 - 🧩 **Mody i dodatki** — Fabric Loader, optymalizacja FPS, Custom HUD,

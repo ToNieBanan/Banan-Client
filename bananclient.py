@@ -7601,6 +7601,22 @@ def active_account(settings):
     return accs[0] if accs else None
 
 
+def display_identity(settings):
+    """(nick, status, rodzaj) do ramki konta w lewym gornym rogu.
+
+    Konto Microsoft ma pierwszenstwo; bez niego nick podgladu skina
+    (sam podglad, gra nadal wymaga Microsoft); bez obu zacheta do
+    zalogowania zamiast napisu "Gosc".
+    """
+    acc = active_account(settings)
+    if acc and (acc.get("name") or "").strip():
+        return acc["name"].strip(), "Online", "account"
+    nick = (settings.get("preview_nick") or "").strip()
+    if nick:
+        return nick, "Podgląd skina", "preview"
+    return "Zaloguj się", "Konto Microsoft", "none"
+
+
 def apply_options_txt(game_dir, settings):
     """Optymalizacja FPS / jasnosc w options.txt gry (jesli istnieje)."""
     path = os.path.join(game_dir, "options.txt")
@@ -7862,6 +7878,85 @@ def render_skin_front(skin):
     return body, arm
 
 
+def render_skin_model(skin, yaw_deg):
+    """Skin 64x64 -> postac obrócona o yaw_deg (0=przod, 180=tyl), 224x448.
+
+    Lekki rzut ortograficzny: przy obrocie wokol osi pionowej sciany
+    pudelka zostaja prostokatami, wiec kazda widoczna sciane tylko
+    skalujemy w poziomie (NEAREST). Klatki co 15 stopni ida do cache,
+    przeciagnienie mysza tylko podmienia gotowy obrazek - bez lagow.
+    """
+    import math
+    from PIL import Image, ImageEnhance
+    s = 14
+    yaw = math.radians(yaw_deg % 360)
+    cos_y, sin_y = math.cos(yaw), math.sin(yaw)
+    modern = skin.height >= 64
+    # (u, v, szer, wys, gleb, nakladka (u,v) albo None, srodek_x, gora_y)
+    parts = [
+        (0, 0, 8, 8, 8, (32, 0), 0, 0),                    # glowa + kapelusz
+        (16, 16, 8, 12, 4, (16, 32) if modern else None, 0, 8),   # tulow
+        (40, 16, 4, 12, 4, (40, 32) if modern else None, -6, 8),  # reka prawa
+        (4, 16, 4, 12, 4, (4, 32) if modern else None, -2, 20),   # noga prawa
+    ]
+    if modern:
+        parts += [
+            (32, 48, 4, 12, 4, (48, 48), 6, 8),            # reka lewa
+            (20, 48, 4, 12, 4, (4, 48), 2, 20),           # noga lewa
+        ]
+    else:  # stary skin: lewe konczyny to lustro prawych (jak w grze)
+        parts += [
+            (40, 16, 4, 12, 4, None, 6, 8),
+            (4, 16, 4, 12, 4, None, 2, 20),
+        ]
+    img = Image.new("RGBA", (16 * s, 32 * s), (0, 0, 0, 0))
+
+    def face_tex(u, v, w, h, d, overlay, side):
+        # prostokaty scian w teksturze skina (uklad Mojanga)
+        rects = {
+            "right": (u, v + d, u + d, v + d + h),
+            "front": (u + d, v + d, u + d + w, v + d + h),
+            "left": (u + d + w, v + d, u + d + w + d, v + d + h),
+            "back": (u + d + w + d, v + d, u + d + w + d + w, v + d + h),
+        }
+        box = rects[side]
+        tex = skin.crop(box).convert("RGBA")
+        if overlay:
+            ou, ov = overlay
+            obox = (box[0] - u + ou, box[1] - v + ov,
+                    box[2] - u + ou, box[3] - v + ov)
+            tex.alpha_composite(skin.crop(obox).convert("RGBA"))
+        return tex
+
+    # dalsze czesci rysujemy pierwsze (glebokosc srodka czesci)
+    for u, v, w, h, d, overlay, cx, top in sorted(
+            parts, key=lambda p: -p[6] * sin_y):
+        # sciany: (nazwa, normalna_x, normalna_z, krawedzie (x,z),(x,z), jasnosc)
+        faces = [
+            ("front", 0, 1, (cx - w / 2, d / 2), (cx + w / 2, d / 2), 1.0),
+            ("back", 0, -1, (cx + w / 2, -d / 2), (cx - w / 2, -d / 2), 0.92),
+            ("right", -1, 0, (cx - w / 2, -d / 2), (cx - w / 2, d / 2), 0.80),
+            ("left", 1, 0, (cx + w / 2, d / 2), (cx + w / 2, -d / 2), 0.80),
+        ]
+        for side, nx, nz, e1, e2, bright in faces:
+            if -nx * sin_y + nz * cos_y <= 0.001:
+                continue  # sciana odwrocona od widza
+            sx1 = e1[0] * cos_y + e1[1] * sin_y
+            sx2 = e2[0] * cos_y + e2[1] * sin_y
+            width_px = int(round(abs(sx2 - sx1) * s))
+            if width_px < 1:
+                continue
+            tex = face_tex(u, v, w, h, d, overlay, side)
+            if sx2 < sx1:
+                tex = tex.transpose(Image.FLIP_LEFT_RIGHT)
+            piece = tex.resize((width_px, h * s), Image.NEAREST)
+            if bright < 1.0:
+                piece = ImageEnhance.Brightness(piece).enhance(bright)
+            img.alpha_composite(piece, (int(round((8 + min(sx1, sx2)) * s)),
+                                        top * s))
+    return img
+
+
 _BEE_IMAGE_CACHE = None
 
 
@@ -8047,6 +8142,8 @@ class BananClientApp:
         self.show_versions = True
         self.show_more_versions = self.settings["version"] in VERSIONS_MORE
         self.anim_t = 0
+        self.char_yaw = 0.0        # obrot postaci 0-360 (przeciaganie mysza)
+        self._char_drag = None     # (start_x, start_yaw) podczas przeciagania
         self._bg_cache = {}
         self._photo = None
         self._anim_items = {}
@@ -8080,6 +8177,8 @@ class BananClientApp:
         self.canvas.bind("<Configure>", lambda e: self.draw())
         self.canvas.bind("<Motion>", self._motion)
         self.canvas.bind("<Button-1>", self._click)
+        self.canvas.bind("<B1-Motion>", self._drag_motion)
+        self.canvas.bind("<ButtonRelease-1>", self._drag_end)
         root.bind("<Return>", lambda e: self.play())
         self.status = ""
         self.progress = -1
@@ -8294,6 +8393,13 @@ class BananClientApp:
             arm = arm.resize((int(arm.width * bh / 448), int(arm.height * bh / 448)),
                              Image.NEAREST)
             F["char"] = ImageTk.PhotoImage(body)
+            # klatki obrotu 360 co 15 stopni: przod z machajaca reka,
+            # reszta pelny model skina (boki i tyl), wszystko w cache
+            F["char_frames"] = {0: F["char"]}
+            for yaw in range(15, 360, 15):
+                model = render_skin_model(self._account_skin, yaw)
+                model = model.resize((body.width, bh), Image.NEAREST)
+                F["char_frames"][yaw] = ImageTk.PhotoImage(model)
             F["char_pos"] = (0.130, None)  # x ulamek, y liczony od dolu
             F["char_bottom"] = 0.729
             F["shoulder_dx"] = int(81 * s)
@@ -8304,6 +8410,18 @@ class BananClientApp:
             body = char.resize((int(char.width * s), int(char.height * s)),
                                Image.LANCZOS)
             F["char"] = ImageTk.PhotoImage(body)
+            # postac z grafiki to obrazek 2D: obrot udajemy scisnieciem
+            # w poziomie + odbiciem lustrzanym na tyl (klatki w cache)
+            import math as _math
+            F["char_frames"] = {0: F["char"]}
+            for yaw in range(15, 360, 15):
+                cos_y = _math.cos(_math.radians(yaw))
+                frame = body
+                if cos_y < 0:
+                    frame = frame.transpose(Image.FLIP_LEFT_RIGHT)
+                fw = max(6, int(body.width * abs(cos_y)))
+                frame = frame.resize((fw, body.height), Image.LANCZOS)
+                F["char_frames"][yaw] = ImageTk.PhotoImage(frame)
             F["char_pos"] = (0.130, 0.443)
             F["char_bottom"] = None
             F["shoulder_dx"] = int(112 * s)   # bark wzgledem srodka postaci
@@ -8341,6 +8459,40 @@ class BananClientApp:
             cy = h * F["char_pos"][1] + bob
         return cx, cy, cx + F["shoulder_dx"], cy + F["shoulder_dy"]
 
+    def _char_yaw_snapped(self):
+        """Obrot postaci przyciety do klatek co 15 stopni (0-345)."""
+        return int(round((self.char_yaw % 360) / 15.0)) * 15 % 360
+
+    def _apply_char_yaw(self):
+        """Podmienia klatke postaci na aktualny obrot (bez draw - bez lagow).
+
+        Machajaca reka tylko z przodu (yaw 0); z boku/tylu model skina
+        ma obie rece, wiec nakladke chowamy.
+        """
+        items = getattr(self, "_anim_items", {}) or {}
+        F = items.get("frames")
+        if not F or "char" not in items:
+            return
+        yaw = self._char_yaw_snapped()
+        if items.get("char_yaw") != yaw:
+            items["char_yaw"] = yaw
+            self.canvas.itemconfigure(
+                items["char"], image=F["char_frames"][yaw])
+        if "arm" in items:
+            self.canvas.itemconfigure(
+                items["arm"], state="normal" if yaw == 0 else "hidden")
+
+    def _char_hit(self, x, y):
+        """Czy punkt jest na postaci po lewej (do przeciagania obrotu)."""
+        w, h = getattr(self, "W", 0), getattr(self, "H", 0)
+        if not w or not h:
+            return False
+        if self.settings.get("custom_bg") and os.path.isfile(
+                self.settings["custom_bg"]):
+            return False  # wlasne tlo: postaci nie ma
+        cx = w * 0.130
+        return (abs(x - cx) <= w * 0.088 and h * 0.16 <= y <= h * 0.75)
+
     def _arm_angle(self):
         import math
         if not self.settings.get("animated_bg"):
@@ -8366,8 +8518,17 @@ class BananClientApp:
         if bg and os.path.isfile(bg):
             return  # wlasne tlo: bez postaci/banana z grafiki
         cx, cy, sx, sy = self._char_geometry(w, h, F)
-        items["char"] = c.create_image(cx, cy, image=F["char"])
-        items["arm"] = c.create_image(sx, sy, image=F["arm"][self._arm_angle()])
+        yaw = self._char_yaw_snapped()
+        items["char_yaw"] = yaw
+        items["char"] = c.create_image(cx, cy, image=F["char_frames"][yaw])
+        items["arm"] = c.create_image(
+            sx, sy, image=F["arm"][self._arm_angle()],
+            state="normal" if yaw == 0 else "hidden")
+        # podpowiedz: postac mozna obracac przeciaganiem mysza (360 stopni)
+        c.create_text(cx + 26, h * 0.762 + 1, text="⟲ przeciągnij, aby obrócić",
+                      fill="#000000", font=self.font(max(10, h * 0.017), bold=False))
+        c.create_text(cx + 25, h * 0.762, text="⟲ przeciągnij, aby obrócić",
+                      fill="#ffffff", font=self.font(max(10, h * 0.017), bold=False))
         items["banana"] = c.create_image(
             w * 0.933, h * 0.698, image=F["banana"][0])
 
@@ -8445,8 +8606,10 @@ class BananClientApp:
                         cx, cy, sx, sy = self._char_geometry(w, h, F)
                         c.coords(items["char"], cx, cy)
                         c.coords(items["arm"], sx, sy)
-                        c.itemconfigure(items["arm"],
-                                        image=F["arm"][self._arm_angle()])
+                        self._apply_char_yaw()
+                        if self._char_yaw_snapped() == 0:
+                            c.itemconfigure(items["arm"],
+                                            image=F["arm"][self._arm_angle()])
                     tilt = int(round(math.sin(self.anim_t / 6.0) * 2)) * 4
                     if "banana" in items:
                         c.coords(items["banana"], w * 0.933,
@@ -8462,9 +8625,10 @@ class BananClientApp:
 
     def _draw_account(self, w, h, accent):
         c = self.canvas
-        acc = active_account(self.settings)
-        name = acc["name"] if acc else "Gość"
-        x1, y1, x2, y2 = 16, 14, 16 + w * 0.235, 14 + h * 0.105
+        # nick + glowka skina konta Microsoft albo nicku podgladu;
+        # bez obu zacheta "Zaloguj sie" (nie "Gosc")
+        name, status, kind = display_identity(self.settings)
+        x1, y1, x2, y2 = 16, 14, 16 + w * 0.255, 14 + h * 0.105
         hov = self.hover == "account"
         self._rr(x1, y1, x2, y2, 16, fill="#101016",
                  outline=accent if hov else "#3a3a48", width=3 if hov else 2)
@@ -8491,15 +8655,17 @@ class BananClientApp:
             for fx in (0.22, 0.62):
                 c.create_rectangle(ax + asz * fx, ay + asz * 0.48,
                                    ax + asz * (fx + 0.16), ay + asz * 0.64, fill="#2b6cd8", outline="")
+        # dlugi nick (do 16 znakow) mniejsza czcionka, zeby zmiescil sie w ramce
+        name_size = max(13, h * 0.026) if len(name) <= 12 else max(11, h * 0.021)
         c.create_text(ax + asz + 14, y1 + (y2 - y1) * 0.34, text=name, anchor="w",
-                      fill="#ffffff", font=self.font(max(13, h * 0.026)))
-        online = bool(acc)
+                      fill="#ffffff", font=self.font(name_size))
+        dot = {"account": "#2ee66b", "preview": "#ffd21f"}.get(kind, "#ff5964")
         c.create_oval(ax + asz + 14, y1 + (y2 - y1) * 0.60, ax + asz + 26,
                       y1 + (y2 - y1) * 0.60 + 12,
-                      fill="#2ee66b" if online else "#ff5964", outline="")
+                      fill=dot, outline="")
         c.create_text(ax + asz + 32, y1 + (y2 - y1) * 0.68,
-                      text="Online" if online else "Zaloguj się", anchor="w",
-                      fill="#2ee66b" if online else "#ffb3ba",
+                      text=status, anchor="w",
+                      fill=dot if kind == "account" else "#ffb3ba" if kind == "none" else "#ffe98a",
                       font=self.font(max(11, h * 0.021), bold=False))
         c.create_text(x2 - 24, (y1 + y2) / 2, text="⌄", fill="#ffffff",
                       font=self.font(max(16, h * 0.032)))
@@ -8628,9 +8794,10 @@ class BananClientApp:
     def _draw_bottom(self, w, h, accent):
         c = self.canvas
         y1, y2 = h * 0.905, h - 8
-        acc = active_account(self.settings)
+        nick, _status, kind = display_identity(self.settings)
         cells = [
-            ("👑", "Twoje konto", (acc["name"] if acc else "Gość") + "  ●"),
+            ("👑", "Twoje konto",
+             nick + "  ●" if kind != "none" else "Zaloguj się"),
             ("⚡", "Wersja klienta", "v" + VERSION),
             ("🚀", "Optymalizacja", "+ FPS" if self.settings.get("fps_opt") else "wyłączona"),
             ("⭐", "Dodatkowe funkcje", "Custom HUD, motywy i więcej!"),
@@ -8660,12 +8827,31 @@ class BananClientApp:
         bid = self._hit(e.x, e.y)
         if bid != self.hover:
             self.hover = bid
-            self.canvas.configure(cursor="hand2" if bid else "")
+            self.canvas.configure(
+                cursor="hand2" if bid else
+                "fleur" if self._char_hit(e.x, e.y) else "")
             self.draw()
+        elif not bid:
+            self.canvas.configure(
+                cursor="fleur" if self._char_hit(e.x, e.y) else "")
+
+    def _drag_motion(self, e):
+        # przeciaganie postaci: obrot 360, tylko podmiana klatki z cache
+        if self._char_drag is None:
+            return
+        start_x, start_yaw = self._char_drag
+        self.char_yaw = (start_yaw + (e.x - start_x) * 0.55) % 360
+        self._apply_char_yaw()
+
+    def _drag_end(self, e):
+        self._char_drag = None
 
     def _click(self, e):
         bid = self._hit(e.x, e.y)
         if not bid:
+            if self._char_hit(e.x, e.y):
+                self._char_drag = (e.x, self.char_yaw)
+                self.canvas.configure(cursor="fleur")
             return
         if bid == "play":
             self.play()
@@ -9285,9 +9471,16 @@ def self_test():
     assert is_newer("v1.0.1") and is_newer("1.1.0") and not is_newer("v1.0.0")
     assert parse_version("v2.10.3") == (2, 10, 3)
     assert active_account(s) is None
+    # ramka konta: bez konta zacheta do logowania, nie "Gosc"
+    assert display_identity(s)[2] == "none"
+    assert "Zaloguj" in display_identity(s)[0]
+    s["preview_nick"] = "Mateoo1233"
+    assert display_identity(s) == ("Mateoo1233", "Podgląd skina", "preview")
     s["accounts"] = [{"name": "Mateoo1233", "uuid": "x", "refresh_token": "r"}]
     s["active_account"] = 0
     assert active_account(s)["name"] == "Mateoo1233"
+    # konto Microsoft ma pierwszenstwo przed nickiem podgladu
+    assert display_identity(s) == ("Mateoo1233", "Online", "account")
     # zapis/odczyt ustawien w katalogu tymczasowym
     import tempfile
     old = globals()["data_dir"]
@@ -9322,6 +9515,29 @@ def self_test():
     fake = _Im.new("RGBA", (64, 64), (200, 160, 120, 255))
     body, arm = render_skin_front(fake)
     assert body.size == (224, 448) and arm.size == (56, 168)
+    # obrot postaci 360: przod/tyl/bok rozne sciany, 360 wraca do przodu
+    from PIL import ImageDraw as _Dr
+    skin2 = _Im.new("RGBA", (64, 64), (0, 0, 0, 0))
+    d2 = _Dr.Draw(skin2)
+    d2.rectangle([8, 8, 15, 15], fill=(255, 0, 0, 255))     # twarz
+    d2.rectangle([24, 8, 31, 15], fill=(0, 0, 255, 255))    # tyl glowy
+    d2.rectangle([0, 8, 7, 15], fill=(0, 200, 0, 255))      # bok glowy
+    d2.rectangle([16, 8, 23, 15], fill=(255, 200, 0, 255))  # drugi bok
+    d2.rectangle([20, 20, 27, 31], fill=(255, 0, 0, 255))   # tulow przod
+    d2.rectangle([32, 20, 39, 31], fill=(0, 0, 255, 255))   # tulow tyl
+    d2.rectangle([44, 20, 47, 31], fill=(255, 0, 0, 255))   # reka prawa przod
+    d2.rectangle([36, 52, 39, 63], fill=(255, 0, 0, 255))   # reka lewa przod
+    front = render_skin_model(skin2, 0)
+    back = render_skin_model(skin2, 180)
+    side = render_skin_model(skin2, 90)
+    assert front.size == (224, 448)
+    assert front.getpixel((112, 56))[:3] == (255, 0, 0)
+    bp = back.getpixel((112, 56))  # tyl lekko przyciemniony cieniowaniem
+    assert bp[2] > 200 and bp[0] < 60 and bp[1] < 60
+    assert render_skin_model(skin2, 360).tobytes() == front.tobytes()
+    # bok jest wezszy od przodu (postac stoi bokiem)
+    assert side.getbbox()[2] - side.getbbox()[0] < \
+        front.getbbox()[2] - front.getbbox()[0]
     import base64 as _b64, json as _json
     prof = {"properties": [{"name": "textures", "value": _b64.b64encode(
         _json.dumps({"textures": {"SKIN": {"url": "http://x/skin.png"}}}
