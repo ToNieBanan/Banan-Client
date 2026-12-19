@@ -1,0 +1,57 @@
+name: Build BananClient.exe
+on:
+  push:
+    branches: [main]
+  workflow_dispatch:
+permissions:
+  contents: write
+concurrency:
+  group: banan-client-build
+  cancel-in-progress: false
+jobs:
+  build:
+    runs-on: windows-latest
+    timeout-minutes: 25
+    steps:
+      - uses: actions/checkout@v4
+      - uses: actions/setup-python@v5
+        with:
+          python-version: '3.11'
+      - name: Install dependencies
+        run: pip install pyinstaller==6.11.1 Pillow==10.4.0 minecraft-launcher-lib==8.0
+      - name: Self-test
+        timeout-minutes: 3
+        run: python bananclient.py --self-test
+      - name: Build exe
+        run: pyinstaller --onefile --windowed --name BananClient --icon bananclient.ico --add-data "bananclient.ico;." --add-data "bananclient.png;." --collect-all minecraft_launcher_lib bananclient.py
+      - name: Test exe launch
+        timeout-minutes: 3
+        shell: pwsh
+        run: |
+          # Bez -Wait: Start-Process -Wait czeka tez na procesy potomne.
+          $p = Start-Process -FilePath dist/BananClient.exe -ArgumentList '--self-test' -PassThru
+          if (-not $p.WaitForExit(120000)) {
+            try { $p.Kill() } catch {}
+            throw "exe self-test timeout after 120 s"
+          }
+          $p.Refresh()
+          if ($p.ExitCode -ne 0) { throw "exe self-test failed: $($p.ExitCode)" }
+          if ((Get-Item dist/BananClient.exe).Length -lt 10MB) { throw "exe too small" }
+      - name: Publish to Releases v1.0
+        uses: softprops/action-gh-release@v2
+        with:
+          tag_name: v1.0
+          name: Banan Client v1.0
+          files: dist/BananClient.exe
+          body: |
+            Banan Client v1.0 — czarno-zolty launcher Minecrafta 🍌👑
+
+            💻 Komputer: pobierz BananClient.exe i uruchom, nic nie trzeba instalowac.
+
+            ▶ Graj, wybor wersji 1.21.10–1.21.6 i starszych, konto Microsoft,
+            galeria skorek, mody i dodatki (Fabric, optymalizacja FPS, Custom HUD),
+            ustawienie RAM, motywy, wlasne tlo i automatyczne aktualizacje.
+
+            Logowanie tylko kontem Microsoft z kupionym Minecraftem Java.
+            Jednorazowo trzeba wkleic Client ID aplikacji Azure w oknie Dodaj konto
+            (instrukcja w README).
