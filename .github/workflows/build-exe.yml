@@ -23,7 +23,7 @@ jobs:
         timeout-minutes: 3
         run: python bananclient.py --self-test
       - name: Build exe
-        run: pyinstaller --onefile --windowed --name BananClient --icon bananclient.ico --add-data "bananclient.ico;." --add-data "bananclient.png;." --collect-all minecraft_launcher_lib bananclient.py
+        run: pyinstaller --onefile --windowed --name BananClient --icon bananclient.ico --add-data "bananclient.ico;." --add-data "bananclient.png;." --add-data "tlo-banan-client.jpg;." --add-data "pszczola.png;." --add-data "banan.png;." --add-data "postac.png;." --collect-all minecraft_launcher_lib bananclient.py
       - name: Test exe launch
         timeout-minutes: 3
         shell: pwsh
